@@ -1,0 +1,184 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>UTEP Bookstore Fulfillment</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600;700&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="style.css" />
+</head>
+<body>
+<main>
+  <h1>Order from the UTEP Bookstore</h1>
+  <p class="lead">Pick your items below, place your order, and watch it move through picking, any needed review, and pickup &mdash; all tracked live on this page.</p>
+
+  <div class="card" id="catalogCard">
+    <h2>Catalog</h2>
+    <label class="muted" for="studentName">Your name</label>
+    <input type="text" id="studentName" placeholder="e.g. Jordan Ramirez" style="margin-top:6px" />
+    <div id="catalogList" style="margin-top:14px"></div>
+    <div class="row" style="margin-top:16px; justify-content:flex-end">
+      <button id="placeOrderBtn">Place order</button>
+    </div>
+  </div>
+
+  <div class="section-title">Recent orders</div>
+  <div class="card" id="recentCard">
+    <div id="recentList"></div>
+  </div>
+
+  <div class="card" id="trackCard" style="display:none">
+    <div class="row">
+      <h2>Order #<span id="orderIdLabel"></span></h2>
+      <button class="secondary" id="backToListBtn">Back to list</button>
+    </div>
+    <div class="stepper" id="stepper"></div>
+    <div id="orderItems" style="margin-top:12px"></div>
+  </div>
+</main>
+<script src="app.js"></script>
+<script>
+renderNav('index.html');
+
+let trackedOrderId = null;
+
+async function loadCatalog() {
+  const items = await api('/api/catalog');
+  const list = document.getElementById('catalogList');
+  list.innerHTML = '';
+  items.forEach((item) => {
+    const row = document.createElement('div');
+    row.className = 'checkbox-row';
+    const outOfStock = item.stockQty <= 0;
+    row.innerHTML = `
+      <input type="checkbox" value="${item.id}" ${outOfStock ? 'disabled' : ''} />
+      <div>
+        <div class="item-title">${esc(item.title)}</div>
+        <div class="item-meta">ISBN ${esc(item.isbn)} &middot; ${esc(item.location)} &middot;
+          ${outOfStock ? '<span class="oos">Out of stock</span>' : item.stockQty + ' in stock'}
+        </div>
+      </div>`;
+    list.appendChild(row);
+  });
+}
+
+async function placeOrder() {
+  const checked = Array.from(document.querySelectorAll('#catalogList input[type="checkbox"]:checked'))
+    .map((c) => Number(c.value));
+  if (checked.length === 0) {
+    alert('Pick at least one item first.');
+    return;
+  }
+  const studentName = document.getElementById('studentName').value;
+  const btn = document.getElementById('placeOrderBtn');
+  btn.disabled = true;
+  try {
+    const order = await api('/api/orders', {
+      method: 'POST',
+      body: JSON.stringify({ studentName, itemIds: checked })
+    });
+    document.querySelectorAll('#catalogList input[type="checkbox"]:checked').forEach((c) => c.checked = false);
+    document.getElementById('studentName').value = '';
+    await loadRecent();
+    showOrder(order.id);
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+function orderRow(order) {
+  const row = document.createElement('div');
+  row.className = 'card row';
+  row.style.cursor = 'pointer';
+  row.style.marginBottom = '10px';
+  row.innerHTML = `
+    <div>
+      <div class="item-title">Order #${order.id} &mdash; ${esc(order.studentName)}</div>
+      <div class="item-meta">${order.items.length} item(s)</div>
+    </div>
+    <span class="${pillClass(order.status)}">${esc(order.status)}</span>`;
+  row.addEventListener('click', () => showOrder(order.id));
+  return row;
+}
+
+async function loadRecent() {
+  const orders = await api('/api/orders/recent').catch(() => []);
+  const list = document.getElementById('recentList');
+  list.innerHTML = '';
+  if (!orders || orders.length === 0) {
+    list.innerHTML = '<div class="empty">No orders placed yet. Place one above.</div>';
+    return;
+  }
+  orders.forEach((o) => list.appendChild(orderRow(o)));
+}
+
+const STEP_LABELS = ['Order Placed', 'Being Picked', 'Ready for Pickup'];
+
+function renderOrder(order) {
+  document.getElementById('orderIdLabel').textContent = order.id;
+
+  let currentIndex = 0;
+  if (order.status === 'picking' || order.status === 'exception' || order.status === 'verify') currentIndex = 1;
+  if (order.status === 'ready') currentIndex = 2;
+
+  const stepper = document.getElementById('stepper');
+  stepper.innerHTML = '';
+  STEP_LABELS.forEach((label, i) => {
+    const div = document.createElement('div');
+    div.className = 'step' + (i < currentIndex ? ' done' : i === currentIndex ? ' current' : '');
+    div.textContent = label;
+    stepper.appendChild(div);
+  });
+
+  const itemsDiv = document.getElementById('orderItems');
+  itemsDiv.innerHTML = '';
+  order.items.forEach((item) => {
+    const row = document.createElement('div');
+    row.className = 'card row';
+    row.innerHTML = `
+      <div>
+        <div class="item-title">${esc(item.title)}</div>
+        <div class="item-meta">ISBN ${esc(item.isbn)}</div>
+      </div>
+      <span class="${pillClass(item.pickStatus)}">${esc(item.pickStatus)}</span>`;
+    itemsDiv.appendChild(row);
+  });
+
+  if (order.status === 'exception') {
+    const note = document.createElement('p');
+    note.className = 'note';
+    note.textContent = 'One or more items need supervisor review before your order can continue.';
+    itemsDiv.appendChild(note);
+  }
+}
+
+async function showOrder(id) {
+  trackedOrderId = id;
+  document.getElementById('trackCard').style.display = 'block';
+  document.getElementById('trackCard').scrollIntoView({ behavior: 'smooth', block: 'start' });
+  const order = await api('/api/orders/' + id);
+  renderOrder(order);
+}
+
+document.getElementById('backToListBtn').addEventListener('click', () => {
+  trackedOrderId = null;
+  document.getElementById('trackCard').style.display = 'none';
+});
+
+document.getElementById('placeOrderBtn').addEventListener('click', placeOrder);
+
+async function tick() {
+  if (trackedOrderId) {
+    try { renderOrder(await api('/api/orders/' + trackedOrderId)); } catch (e) {}
+  }
+  loadRecent();
+}
+
+loadCatalog();
+loadRecent();
+setInterval(tick, 3000);
+</script>
+</body>
+</html>

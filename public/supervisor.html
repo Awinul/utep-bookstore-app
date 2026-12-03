@@ -1,0 +1,107 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Supervisor: Exceptions</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600;700&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="style.css" />
+</head>
+<body>
+<main>
+  <h1>Supervisor: Unresolved Items</h1>
+  <p class="lead">These are items staff could not find. Check if they are really in stock.</p>
+
+  <div class="card" id="listCard">
+    <div id="exceptionList" style="margin-top:4px"></div>
+  </div>
+</main>
+<script src="app.js"></script>
+<script>
+if (requireStaffLogin()) {
+renderNav('supervisor.html');
+
+let lastSignature = null;
+
+async function loadExceptions(force) {
+  // Don't rebuild the list while the supervisor is typing a location,
+  // otherwise the input gets wiped and loses focus every refresh.
+  const active = document.activeElement;
+  if (!force && active && active.classList && active.classList.contains('location-input')) return;
+
+  const exceptions = await api('/api/supervisor/exceptions');
+  const list = document.getElementById('exceptionList');
+
+  // Skip re-rendering if nothing changed.
+  const signature = JSON.stringify(exceptions.map((e) => [e.orderId, e.itemId]));
+  if (!force && signature === lastSignature) return;
+  lastSignature = signature;
+
+  // Keep any locations already typed in so a refresh doesn't erase them.
+  const typed = {};
+  list.querySelectorAll('.location-input').forEach((input) => {
+    if (input.value) typed[input.dataset.key] = input.value;
+  });
+
+  list.innerHTML = '';
+  if (exceptions.length === 0) {
+    list.innerHTML = '<div class="empty">No items waiting for review.</div>';
+    return;
+  }
+  exceptions.forEach((item) => {
+    const row = document.createElement('div');
+    row.className = 'card';
+    row.style.marginBottom = '10px';
+    row.innerHTML = `
+      <div class="item-title">${esc(item.title)}</div>
+      <div class="item-meta">Order #${item.orderId} for ${esc(item.studentName)} &middot; ISBN ${esc(item.isbn)}</div>
+      <div class="note">${esc(item.note)}</div>
+      <div class="row" style="margin-top:12px; align-items:flex-start">
+        <div style="flex:1; min-width:220px">
+          <label class="muted">Shelf location if in stock</label>
+          <input type="text" class="location-input" placeholder="e.g. Aisle 2, Shelf C" style="margin-top:6px" />
+        </div>
+        <div style="display:flex; gap:8px; align-items:center">
+          <button class="success instock-btn">In stock</button>
+          <button class="danger outofstock-btn">Out of stock</button>
+        </div>
+      </div>
+    `;
+
+    const input = row.querySelector('.location-input');
+    input.dataset.key = item.orderId + '-' + item.itemId;
+    if (typed[input.dataset.key]) input.value = typed[input.dataset.key];
+
+    row.querySelector('.instock-btn').addEventListener('click', async () => {
+      const location = row.querySelector('.location-input').value.trim();
+      if (!location) {
+        alert('Enter the real shelf location first.');
+        return;
+      }
+      await api(`/api/supervisor/orders/${item.orderId}/items/${item.itemId}/resolve`, {
+        method: 'POST',
+        body: JSON.stringify({ available: true, location })
+      });
+      loadExceptions(true);
+    });
+
+    row.querySelector('.outofstock-btn').addEventListener('click', async () => {
+      await api(`/api/supervisor/orders/${item.orderId}/items/${item.itemId}/resolve`, {
+        method: 'POST',
+        body: JSON.stringify({ available: false })
+      });
+      loadExceptions(true);
+    });
+
+    list.appendChild(row);
+  });
+}
+
+loadExceptions();
+setInterval(loadExceptions, 4000);
+}
+</script>
+</body>
+</html>

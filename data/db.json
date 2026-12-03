@@ -1,0 +1,67 @@
+{
+  "nextOrderId": 2,
+  "items": [
+    {
+      "id": 1,
+      "title": "Intro to Systems Engineering",
+      "isbn": "978-0-134-04946-7",
+      "location": "Aisle 3, Shelf B",
+      "stockQty": 3
+    },
+    {
+      "id": 2,
+      "title": "Calculus I Textbook",
+      "isbn": "978-1-305-27176-0",
+      "location": "Aisle 1, Shelf A",
+      "stockQty": 1
+    },
+    {
+      "id": 3,
+      "title": "UTEP Engineering Notebook",
+      "isbn": "978-0-991-23456-1",
+      "location": "Aisle 5, Shelf C",
+      "stockQty": 10
+    },
+    {
+      "id": 4,
+      "title": "Technical Writing Handbook",
+      "isbn": "978-0-321-99787-4",
+      "location": "Aisle 2, Shelf D",
+      "stockQty": 0
+    },
+    {
+      "id": 5,
+      "title": "Database Systems Basics",
+      "isbn": "978-0-133-97077-0",
+      "location": "Aisle 4, Shelf A",
+      "stockQty": 3
+    }
+  ],
+  "orders": [
+    {
+      "id": 1,
+      "studentName": "Jack",
+      "status": "ready",
+      "createdAt": "2026-12-03T00:36:16.050Z",
+      "completedAt": "2026-12-03T00:38:51.094Z",
+      "items": [
+        {
+          "itemId": 1,
+          "title": "Intro to Systems Engineering",
+          "isbn": "978-0-134-04946-7",
+          "location": "Aisle 3, Shelf B",
+          "pickStatus": "picked",
+          "note": ""
+        },
+        {
+          "itemId": 2,
+          "title": "Calculus I Textbook",
+          "isbn": "978-1-305-27176-0",
+          "location": "Aisle 2, Self 5",
+          "pickStatus": "picked",
+          "note": ""
+        }
+      ]
+    }
+  ]
+}

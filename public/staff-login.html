@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Staff Login</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600;700&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="style.css" />
+</head>
+<body>
+<main>
+  <div class="login-wrap">
+    <div class="card">
+      <h1>Staff Login</h1>
+      <p class="lead">Sign in to reach the Staff Pick List and Supervisor pages.</p>
+
+      <form id="loginForm">
+        <div class="login-field">
+          <label class="muted" for="username">Username</label>
+          <input type="text" id="username" autocomplete="username" style="margin-top:6px" />
+        </div>
+        <div class="login-field">
+          <label class="muted" for="password">Password</label>
+          <input type="password" id="password" autocomplete="current-password" style="margin-top:6px" />
+        </div>
+        <div class="login-error" id="loginError">That username or password is not right.</div>
+        <div class="row" style="margin-top:18px; justify-content:flex-end">
+          <button type="submit" id="loginBtn">Log in</button>
+        </div>
+      </form>
+      <p class="login-hint muted">Demo login: username <strong>staff</strong>, password <strong>1234</strong></p>
+    </div>
+  </div>
+</main>
+<script src="app.js"></script>
+<script>
+renderNav('staff-login.html');
+
+if (isLoggedIn()) {
+  location.href = 'staff.html';
+}
+
+document.getElementById('loginForm').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const btn = document.getElementById('loginBtn');
+  const errorBox = document.getElementById('loginError');
+  errorBox.classList.remove('show');
+  btn.disabled = true;
+  try {
+    await login(document.getElementById('username').value, document.getElementById('password').value);
+    location.href = 'staff.html';
+  } catch (err) {
+    errorBox.classList.add('show');
+    btn.disabled = false;
+  }
+});
+</script>
+</body>
+</html>

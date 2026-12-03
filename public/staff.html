@@ -1,0 +1,159 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Staff: Pick List</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600;700&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="style.css" />
+</head>
+<body>
+<main>
+  <h1>Staff Pick List</h1>
+  <p class="lead">Open an order, find each item, scan it, or send it to a supervisor if it's missing.</p>
+
+  <div class="card" id="queueCard">
+    <h2>Open Orders</h2>
+    <div id="queueList" style="margin-top:10px"></div>
+  </div>
+
+  <div class="card" id="orderCard" style="display:none">
+    <div class="row">
+      <h2>Order #<span id="orderIdLabel"></span></h2>
+      <button class="secondary" id="backBtn">Back to queue</button>
+    </div>
+    <p class="muted" id="studentLabel" style="margin-top:6px"></p>
+    <div id="pickItems" style="margin-top:12px"></div>
+    <div class="row" style="margin-top:16px; justify-content:flex-end">
+      <button class="success" id="completeBtn">Verify &amp; Complete Order</button>
+    </div>
+    <p class="note" id="completeNote"></p>
+  </div>
+</main>
+<script src="app.js"></script>
+<script>
+if (requireStaffLogin()) {
+renderNav('staff.html');
+
+let openOrderId = null;
+
+async function loadQueue() {
+  const orders = await api('/api/staff/orders');
+  const list = document.getElementById('queueList');
+  list.innerHTML = '';
+  if (orders.length === 0) {
+    list.innerHTML = '<div class="empty">No open orders right now.</div>';
+    return;
+  }
+  orders.forEach((order) => {
+    const row = document.createElement('div');
+    row.className = 'card row';
+    row.style.cursor = 'pointer';
+    row.style.marginBottom = '10px';
+    row.innerHTML = `
+      <div>
+        <div class="item-title">Order #${order.id} &mdash; ${esc(order.studentName)}</div>
+        <div class="item-meta">${order.items.length} item(s)</div>
+      </div>
+      <span class="${pillClass(order.status)}">${esc(order.status)}</span>`;
+    row.addEventListener('click', () => openOrder(order.id));
+    list.appendChild(row);
+  });
+}
+
+async function openOrder(id) {
+  openOrderId = id;
+  document.getElementById('queueCard').style.display = 'none';
+  document.getElementById('orderCard').style.display = 'block';
+  await refreshOrder();
+}
+
+async function refreshOrder() {
+  const order = await api('/api/staff/orders/' + openOrderId);
+  document.getElementById('orderIdLabel').textContent = order.id;
+  document.getElementById('studentLabel').textContent = 'For: ' + order.studentName;
+
+  const container = document.getElementById('pickItems');
+  container.innerHTML = '';
+  order.items.forEach((item) => {
+    const row = document.createElement('div');
+    row.className = 'card';
+    const isPending = item.pickStatus === 'pending';
+    row.innerHTML = `
+      <div class="row">
+        <div>
+          <div class="item-title">${esc(item.title)}</div>
+          <div class="item-meta">ISBN ${esc(item.isbn)} &middot; ${esc(item.location)}</div>
+          ${item.note ? `<div class="note">${esc(item.note)}</div>` : ''}
+        </div>
+        <span class="${pillClass(item.pickStatus)}">${esc(item.pickStatus)}</span>
+      </div>
+      ${isPending ? `
+      <div class="row" style="margin-top:12px; justify-content:flex-start; gap:8px">
+        <button class="success found-btn" data-item="${item.itemId}">Found it &mdash; scan</button>
+        <button class="danger notfound-btn" data-item="${item.itemId}">Not found</button>
+      </div>` : ''}
+    `;
+    container.appendChild(row);
+  });
+
+  container.querySelectorAll('.found-btn').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      await api(`/api/staff/orders/${openOrderId}/items/${btn.dataset.item}/found`, { method: 'POST' });
+      refreshOrder();
+    });
+  });
+  container.querySelectorAll('.notfound-btn').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      await api(`/api/staff/orders/${openOrderId}/items/${btn.dataset.item}/unresolved`, {
+        method: 'POST',
+        body: JSON.stringify({ note: 'Not on shelf, sent to supervisor' })
+      });
+      refreshOrder();
+    });
+  });
+
+  const stillPending = order.items.some((i) => i.pickStatus === 'pending');
+  const stillUnresolved = order.items.some((i) => i.pickStatus === 'unresolved');
+  const completeBtn = document.getElementById('completeBtn');
+  const completeNote = document.getElementById('completeNote');
+  if (order.status === 'ready') {
+    completeBtn.disabled = true;
+    completeNote.textContent = 'This order is already complete.';
+  } else if (stillPending || stillUnresolved) {
+    completeBtn.disabled = true;
+    completeNote.textContent = stillUnresolved
+      ? 'Waiting on the supervisor to resolve a missing item.'
+      : 'Find or report every item before completing the order.';
+  } else {
+    completeBtn.disabled = false;
+    completeNote.textContent = 'All items are handled. Ready to complete.';
+  }
+}
+
+document.getElementById('completeBtn').addEventListener('click', async () => {
+  try {
+    await api(`/api/staff/orders/${openOrderId}/complete`, { method: 'POST' });
+    refreshOrder();
+    loadQueue();
+  } catch (e) {
+    alert(e.message);
+  }
+});
+
+document.getElementById('backBtn').addEventListener('click', () => {
+  document.getElementById('orderCard').style.display = 'none';
+  document.getElementById('queueCard').style.display = 'block';
+  loadQueue();
+});
+
+loadQueue();
+setInterval(() => {
+  if (!openOrderId) loadQueue();
+}, 4000);
+}
+</script>
+</body>
+</html>
