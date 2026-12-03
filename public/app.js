@@ -191,6 +191,9 @@ async function api(path, options) {
     const orderItem = findOrderItem(order, m[2]);
     orderItem.pickStatus = 'unresolved';
     orderItem.note = body.note || 'Item not found on shelf';
+    // Remember the escalation permanently, for the Performance page.
+    orderItem.escalated = true;
+    order.escalated = true;
     recomputeOrderStatus(order);
     saveDB(db);
     return out(order);
@@ -235,7 +238,68 @@ async function api(path, options) {
     return out(order);
   }
 
+  if (method === 'GET' && path === '/api/metrics') {
+    return computeMetrics(db);
+  }
+
   throw apiError('Not found');
+}
+
+// ---------- Performance metrics (Step 3 targets, Step 6 evidence) ----------
+
+function itemWasEscalated(item) {
+  // Older orders were saved before the "escalated" flag existed, so also
+  // look for the supervisor's note or a still-open exception.
+  return !!item.escalated || item.pickStatus === 'unresolved' || /^Supervisor confirmed/.test(item.note || '');
+}
+
+function computeMetrics(db) {
+  const orders = db.orders;
+  const rows = orders.map((o) => {
+    const escalatedItems = o.items.filter(itemWasEscalated).length;
+    const minutes = o.completedAt
+      ? (new Date(o.completedAt) - new Date(o.createdAt)) / 60000
+      : null;
+    return {
+      id: o.id,
+      studentName: o.studentName,
+      status: o.status,
+      createdAt: o.createdAt,
+      completedAt: o.completedAt,
+      minutes,
+      itemCount: o.items.length,
+      escalatedItems,
+      canceledItems: o.items.filter((i) => i.pickStatus === 'canceled').length,
+      escalated: escalatedItems > 0
+    };
+  });
+
+  const completed = rows.filter((r) => r.minutes != null);
+  const times = completed.map((r) => r.minutes).sort((a, b) => a - b);
+  const avg = times.length ? times.reduce((s, t) => s + t, 0) / times.length : null;
+  const median = times.length
+    ? (times.length % 2 ? times[(times.length - 1) / 2] : (times[times.length / 2 - 1] + times[times.length / 2]) / 2)
+    : null;
+
+  const totalItems = rows.reduce((s, r) => s + r.itemCount, 0);
+  const escalatedItems = rows.reduce((s, r) => s + r.escalatedItems, 0);
+  const escalatedOrders = rows.filter((r) => r.escalated).length;
+
+  return {
+    totalOrders: rows.length,
+    completedOrders: completed.length,
+    avgMinutes: avg,
+    medianMinutes: median,
+    minMinutes: times.length ? times[0] : null,
+    maxMinutes: times.length ? times[times.length - 1] : null,
+    escalatedOrders,
+    orderEscalationRate: rows.length ? escalatedOrders / rows.length : null,
+    totalItems,
+    escalatedItems,
+    itemEscalationRate: totalItems ? escalatedItems / totalItems : null,
+    canceledItems: rows.reduce((s, r) => s + r.canceledItems, 0),
+    rows
+  };
 }
 
 // ---------- Nav ----------
@@ -246,6 +310,7 @@ function renderNav(active) {
   if (loggedIn) {
     links.push({ href: 'staff.html', label: 'Staff Pick List' });
     links.push({ href: 'supervisor.html', label: 'Supervisor' });
+    links.push({ href: 'metrics.html', label: 'Performance' });
   } else {
     links.push({ href: 'staff-login.html', label: 'Staff Login' });
   }

@@ -1,0 +1,174 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Performance</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600;700&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="style.css" />
+<style>
+  .stats { display:grid; grid-template-columns:repeat(auto-fit, minmax(170px, 1fr)); gap:12px; margin-top:12px; }
+  .stat { border:1px solid rgba(0,0,0,0.1); border-radius:10px; padding:12px 14px; background:rgba(255,255,255,0.6); }
+  .stat .label { font-size:13px; opacity:0.75; }
+  .stat .value { font-family:'Space Grotesk', sans-serif; font-size:26px; font-weight:700; margin-top:4px; }
+  .stat .sub { font-size:12px; opacity:0.7; margin-top:2px; }
+  .target-row { display:flex; gap:12px; flex-wrap:wrap; align-items:center; margin-top:10px; }
+  .target-row input { width:90px; }
+  .met { color:#1f7a3a; font-weight:600; }
+  .missed { color:#c1292e; font-weight:600; }
+  table { width:100%; border-collapse:collapse; margin-top:10px; font-size:14px; }
+  th, td { text-align:left; padding:8px 6px; border-bottom:1px solid rgba(0,0,0,0.08); }
+  th { font-weight:600; }
+  td.num, th.num { text-align:right; font-variant-numeric:tabular-nums; }
+  .table-wrap { overflow-x:auto; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Performance</h1>
+  <p class="lead">Real numbers from orders placed in this system: evidence for the Step 3 targets and the Step 6 verification.</p>
+
+  <div class="card">
+    <h2>Targets (Step 3)</h2>
+    <p class="muted" style="margin-top:6px">Type in your team's targets. Each result below shows whether the target is met.</p>
+    <div class="target-row">
+      <label class="muted">Average fulfillment time at most</label>
+      <input type="text" id="targetMinutes" inputmode="decimal" /> <span class="muted">minutes</span>
+    </div>
+    <div class="target-row">
+      <label class="muted">Order escalation rate at most</label>
+      <input type="text" id="targetEscalation" inputmode="decimal" /> <span class="muted">%</span>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2>1. Fulfillment time</h2>
+    <p class="muted" style="margin-top:6px">From when the student places the order to when staff click "Verify &amp; Complete".</p>
+    <div class="stats" id="timeStats"></div>
+  </div>
+
+  <div class="card">
+    <h2>2. Escalation rate</h2>
+    <p class="muted" style="margin-top:6px">How often staff could not find an item and sent it to the Supervisor.</p>
+    <div class="stats" id="escStats"></div>
+  </div>
+
+  <div class="card">
+    <h2>3. Order accuracy</h2>
+    <p class="muted" style="margin-top:6px">
+      <strong>Not measured yet.</strong> The system does not record wrong-item or wrong-quantity mistakes,
+      so accuracy still has to be checked by hand (for example, by comparing each picked order with the
+      student's receipt at pickup).
+    </p>
+  </div>
+
+  <div class="card">
+    <div class="row">
+      <h2>All orders</h2>
+      <button class="secondary" id="csvBtn">Download CSV</button>
+    </div>
+    <div class="table-wrap" id="orderTable"></div>
+  </div>
+</main>
+<script src="app.js"></script>
+<script>
+if (requireStaffLogin()) {
+renderNav('metrics.html');
+
+const TARGET_KEY = 'utep_targets';
+let targets = {};
+try { targets = JSON.parse(localStorage.getItem(TARGET_KEY)) || {}; } catch (e) {}
+const minutesInput = document.getElementById('targetMinutes');
+const escInput = document.getElementById('targetEscalation');
+minutesInput.value = targets.minutes || '';
+escInput.value = targets.escalation || '';
+[minutesInput, escInput].forEach((input) => input.addEventListener('input', () => {
+  targets = { minutes: minutesInput.value.trim(), escalation: escInput.value.trim() };
+  try { localStorage.setItem(TARGET_KEY, JSON.stringify(targets)); } catch (e) {}
+  render();
+}));
+
+let lastMetrics = null;
+
+function fmtDuration(min) {
+  if (min == null) return '—';
+  if (min < 1) return Math.round(min * 60) + ' sec';
+  if (min < 60) return min.toFixed(1) + ' min';
+  return (min / 60).toFixed(1) + ' hr';
+}
+
+function fmtPct(rate) {
+  return rate == null ? '—' : (rate * 100).toFixed(0) + '%';
+}
+
+function verdict(value, target) {
+  const t = parseFloat(target);
+  if (value == null || isNaN(t)) return '';
+  return value <= t
+    ? '<div class="sub met">Meets target (' + esc(target) + ')</div>'
+    : '<div class="sub missed">Misses target (' + esc(target) + ')</div>';
+}
+
+function stat(label, value, sub) {
+  return '<div class="stat"><div class="label">' + label + '</div><div class="value">' + value + '</div>' + (sub || '') + '</div>';
+}
+
+async function render() {
+  const m = lastMetrics = await api('/api/metrics');
+
+  document.getElementById('timeStats').innerHTML =
+    stat('Average', fmtDuration(m.avgMinutes), verdict(m.avgMinutes, targets.minutes)) +
+    stat('Median', fmtDuration(m.medianMinutes)) +
+    stat('Fastest / slowest', fmtDuration(m.minMinutes) + ' / ' + fmtDuration(m.maxMinutes)) +
+    stat('Orders completed', m.completedOrders + ' of ' + m.totalOrders);
+
+  document.getElementById('escStats').innerHTML =
+    stat('Orders escalated', fmtPct(m.orderEscalationRate),
+      '<div class="sub">' + m.escalatedOrders + ' of ' + m.totalOrders + ' orders</div>' +
+      verdict(m.orderEscalationRate == null ? null : m.orderEscalationRate * 100, targets.escalation)) +
+    stat('Items escalated', fmtPct(m.itemEscalationRate),
+      '<div class="sub">' + m.escalatedItems + ' of ' + m.totalItems + ' items</div>') +
+    stat('Items canceled (out of stock)', String(m.canceledItems));
+
+  const table = document.getElementById('orderTable');
+  if (m.rows.length === 0) {
+    table.innerHTML = '<div class="empty">No orders yet. Place some orders from the Home page to collect data.</div>';
+    return;
+  }
+  table.innerHTML =
+    '<table><thead><tr><th>Order</th><th>Student</th><th>Status</th><th>Placed</th>' +
+    '<th class="num">Time to complete</th><th class="num">Items</th><th class="num">Escalated</th></tr></thead><tbody>' +
+    m.rows.slice().reverse().map((r) =>
+      '<tr><td>#' + r.id + '</td><td>' + esc(r.studentName) + '</td>' +
+      '<td><span class="' + pillClass(r.status) + '">' + esc(r.status) + '</span></td>' +
+      '<td>' + new Date(r.createdAt).toLocaleString() + '</td>' +
+      '<td class="num">' + fmtDuration(r.minutes) + '</td>' +
+      '<td class="num">' + r.itemCount + '</td>' +
+      '<td class="num">' + (r.escalatedItems ? r.escalatedItems + ' item(s)' : 'No') + '</td></tr>'
+    ).join('') +
+    '</tbody></table>';
+}
+
+document.getElementById('csvBtn').addEventListener('click', () => {
+  if (!lastMetrics) return;
+  const cell = (v) => '"' + String(v == null ? '' : v).replace(/"/g, '""') + '"';
+  const lines = [['order_id', 'student', 'status', 'placed_at', 'completed_at', 'fulfillment_minutes', 'items', 'escalated_items', 'canceled_items'].join(',')];
+  lastMetrics.rows.forEach((r) => lines.push([
+    r.id, r.studentName, r.status, r.createdAt, r.completedAt,
+    r.minutes == null ? '' : r.minutes.toFixed(2), r.itemCount, r.escalatedItems, r.canceledItems
+  ].map(cell).join(',')));
+  const blob = new Blob([lines.join('\n')], { type: 'text/csv' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = 'utep-bookstore-performance.csv';
+  a.click();
+});
+
+render();
+setInterval(render, 5000);
+}
+</script>
+</body>
+</html>
