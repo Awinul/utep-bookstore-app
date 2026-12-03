@@ -1,0 +1,12 @@
+{
+  "name": "utep-bookstore-app",
+  "version": "1.0.0",
+  "description": "UTEP Bookstore order fulfillment demo website",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}
