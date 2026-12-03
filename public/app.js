@@ -31,17 +31,15 @@ function isLoggedIn() {
   return !!getAuthToken();
 }
 
+// Change the staff username/password here.
+const STAFF_USERNAME = 'staff';
+const STAFF_PASSWORD = '1234';
+
 async function login(username, password) {
-  const res = await fetch('/api/login', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ username, password })
-  });
-  const data = await res.json().catch(() => null);
-  if (!res.ok) {
-    throw new Error((data && data.error) || 'Login failed');
+  if (username !== STAFF_USERNAME || password !== STAFF_PASSWORD) {
+    throw new Error('That username or password is not right.');
   }
-  setAuthToken(data.token);
+  setAuthToken('logged-in');
 }
 
 function logout() {
@@ -59,29 +57,185 @@ function requireStaffLogin() {
   return true;
 }
 
+// ---------- Browser "database" ----------
+// Everything is stored in this browser's localStorage, so the site needs no
+// server and can be hosted on GitHub Pages. Each browser keeps its own data.
+
+const DB_KEY = 'utep_bookstore_db';
+
+function seedDatabase() {
+  return {
+    nextOrderId: 1,
+    items: [
+      { id: 1, title: 'Intro to Systems Engineering', isbn: '978-0-134-04946-7', location: 'Aisle 3, Shelf B', stockQty: 4 },
+      { id: 2, title: 'Calculus I Textbook', isbn: '978-1-305-27176-0', location: 'Aisle 1, Shelf A', stockQty: 2 },
+      { id: 3, title: 'UTEP Engineering Notebook', isbn: '978-0-991-23456-1', location: 'Aisle 5, Shelf C', stockQty: 10 },
+      { id: 4, title: 'Technical Writing Handbook', isbn: '978-0-321-99787-4', location: 'Aisle 2, Shelf D', stockQty: 0 },
+      { id: 5, title: 'Database Systems Basics', isbn: '978-0-133-97077-0', location: 'Aisle 4, Shelf A', stockQty: 3 }
+    ],
+    orders: []
+  };
+}
+
+function loadDB() {
+  try {
+    const raw = localStorage.getItem(DB_KEY);
+    if (raw) return JSON.parse(raw);
+  } catch (e) { /* fall through to a fresh database */ }
+  const fresh = seedDatabase();
+  saveDB(fresh);
+  return fresh;
+}
+
+function saveDB(db) {
+  try { localStorage.setItem(DB_KEY, JSON.stringify(db)); } catch (e) {}
+}
+
+function recomputeOrderStatus(order) {
+  const hasUnresolved = order.items.some((i) => i.pickStatus === 'unresolved');
+  const allDone = order.items.every((i) => i.pickStatus === 'picked' || i.pickStatus === 'canceled');
+  if (order.status === 'ready' || order.status === 'canceled') return; // final states stay
+  if (hasUnresolved) order.status = 'exception';
+  else if (allDone) order.status = 'verify';
+  else order.status = 'picking';
+}
+
+function apiError(message) {
+  return new Error(message);
+}
+
 // ---------- API helper ----------
+// Same paths the old server used, handled right here in the browser.
 
 async function api(path, options) {
-  const headers = Object.assign({ 'Content-Type': 'application/json' }, (options && options.headers) || {});
-  const token = getAuthToken();
-  if (token) headers['X-Auth-Token'] = token;
+  const method = ((options && options.method) || 'GET').toUpperCase();
+  const body = options && options.body ? JSON.parse(options.body) : {};
 
-  const res = await fetch(path, Object.assign({}, options, { headers }));
-  let data = null;
-  try { data = await res.json(); } catch (e) { /* no body */ }
-
-  if (res.status === 401) {
-    // Session expired (e.g. the server restarted) or never logged in.
-    clearAuthToken();
-    if (path.indexOf('/api/staff') === 0 || path.indexOf('/api/supervisor') === 0) {
+  // Staff and supervisor actions need a login.
+  if (path.indexOf('/api/staff') === 0 || path.indexOf('/api/supervisor') === 0) {
+    if (!isLoggedIn()) {
       location.href = 'staff-login.html';
+      throw apiError('Please log in again.');
     }
-    throw new Error('Please log in again.');
   }
-  if (!res.ok) {
-    throw new Error((data && data.error) || ('Request failed: ' + res.status));
+
+  const db = loadDB();
+  const findOrder = (id) => {
+    const order = db.orders.find((o) => o.id === Number(id));
+    if (!order) throw apiError('Not found');
+    return order;
+  };
+  const findOrderItem = (order, itemId) => {
+    const item = order.items.find((i) => i.itemId === Number(itemId));
+    if (!item) throw apiError('Not found');
+    return item;
+  };
+  // Return copies so pages never edit the stored data by accident.
+  const out = (data) => JSON.parse(JSON.stringify(data));
+  let m;
+
+  if (method === 'GET' && path === '/api/catalog') return out(db.items);
+
+  if (method === 'GET' && path === '/api/orders/recent') {
+    return out(db.orders.slice(-20).reverse());
   }
-  return data;
+
+  if (method === 'POST' && path === '/api/orders') {
+    const studentName = (body.studentName || '').trim() || 'Unnamed student';
+    const itemIds = Array.isArray(body.itemIds) ? body.itemIds : [];
+    if (itemIds.length === 0) throw apiError('Pick at least one item');
+    const orderItems = itemIds.map((id) => {
+      const item = db.items.find((i) => i.id === id);
+      if (!item) return null;
+      return { itemId: item.id, title: item.title, isbn: item.isbn, location: item.location, pickStatus: 'pending', note: '' };
+    }).filter(Boolean);
+    const order = {
+      id: db.nextOrderId++,
+      studentName,
+      status: 'picking',
+      createdAt: new Date().toISOString(),
+      completedAt: null,
+      items: orderItems
+    };
+    db.orders.push(order);
+    saveDB(db);
+    return out(order);
+  }
+
+  if (method === 'GET' && (m = path.match(/^\/api\/orders\/(\d+)$/))) {
+    return out(findOrder(m[1]));
+  }
+
+  if (method === 'GET' && path === '/api/staff/orders') {
+    return out(db.orders.filter((o) => o.status !== 'ready' && o.status !== 'canceled'));
+  }
+
+  if (method === 'GET' && (m = path.match(/^\/api\/staff\/orders\/(\d+)$/))) {
+    return out(findOrder(m[1]));
+  }
+
+  if (method === 'POST' && (m = path.match(/^\/api\/staff\/orders\/(\d+)\/items\/(\d+)\/found$/))) {
+    const order = findOrder(m[1]);
+    const orderItem = findOrderItem(order, m[2]);
+    orderItem.pickStatus = 'picked';
+    orderItem.note = '';
+    const dbItem = db.items.find((i) => i.id === orderItem.itemId);
+    if (dbItem && dbItem.stockQty > 0) dbItem.stockQty -= 1;
+    recomputeOrderStatus(order);
+    saveDB(db);
+    return out(order);
+  }
+
+  if (method === 'POST' && (m = path.match(/^\/api\/staff\/orders\/(\d+)\/items\/(\d+)\/unresolved$/))) {
+    const order = findOrder(m[1]);
+    const orderItem = findOrderItem(order, m[2]);
+    orderItem.pickStatus = 'unresolved';
+    orderItem.note = body.note || 'Item not found on shelf';
+    recomputeOrderStatus(order);
+    saveDB(db);
+    return out(order);
+  }
+
+  if (method === 'GET' && path === '/api/supervisor/exceptions') {
+    const exceptions = [];
+    db.orders.forEach((order) => {
+      order.items.forEach((item) => {
+        if (item.pickStatus === 'unresolved') {
+          exceptions.push(Object.assign({ orderId: order.id, studentName: order.studentName }, item));
+        }
+      });
+    });
+    return out(exceptions);
+  }
+
+  if (method === 'POST' && (m = path.match(/^\/api\/supervisor\/orders\/(\d+)\/items\/(\d+)\/resolve$/))) {
+    const order = findOrder(m[1]);
+    const orderItem = findOrderItem(order, m[2]);
+    if (body.available) {
+      orderItem.pickStatus = 'pending';
+      orderItem.location = body.location || orderItem.location;
+      orderItem.note = 'Supervisor confirmed in stock, resume picking';
+    } else {
+      orderItem.pickStatus = 'canceled';
+      orderItem.note = 'Supervisor confirmed out of stock, item canceled';
+    }
+    recomputeOrderStatus(order);
+    saveDB(db);
+    return out(order);
+  }
+
+  if (method === 'POST' && (m = path.match(/^\/api\/staff\/orders\/(\d+)\/complete$/))) {
+    const order = findOrder(m[1]);
+    if (order.items.some((i) => i.pickStatus === 'unresolved' || i.pickStatus === 'pending')) {
+      throw apiError('Order is not ready to complete yet');
+    }
+    order.status = 'ready';
+    order.completedAt = new Date().toISOString();
+    saveDB(db);
+    return out(order);
+  }
+
+  throw apiError('Not found');
 }
 
 // ---------- Nav ----------

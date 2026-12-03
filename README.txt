@@ -1,3 +1,8 @@
+LIVE WEBSITE: https://awinul.github.io/utep-bookstore-app/
+The site runs fully in the browser (no server needed). Orders are saved in
+each visitor's own browser, so every device has its own separate data.
+You can also just double-click public/index.html to open it locally.
+
 UTEP Bookstore Order Fulfillment - Demo Website
 =================================================
 
@@ -52,13 +57,13 @@ TO RUN IT AGAIN LATER:
 
 ABOUT THE STAFF LOGIN
   Username "staff" and password "1234" are set near the top of
-  server.js (look for STAFF_USERNAME and STAFF_PASSWORD) — change
+  server.js (look for STAFF_USERNAME and STAFF_PASSWORD) â€” change
   them there any time. This login is meant to keep a casual visitor
   from clicking into the Staff/Supervisor pages during a demo. It is
   NOT real security: there's no password hashing and no HTTPS, so
   don't reuse a real password here and don't use this to protect real
   student data. Also note: because the login is kept in the server's
-  memory, everyone is logged out again if you restart the server —
+  memory, everyone is logged out again if you restart the server â€”
   that's expected, just log in again.
 
 NOTHING ELSE TO INSTALL
